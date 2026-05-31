@@ -4,18 +4,9 @@ A fully local Python assistant that uses CrewAI and Ollama to analyze system hea
 
 ## Features
 
-- CPU, memory, and disk usage snapshot
-- Recursive filesystem search under a chosen root
-- Safe file reads with content truncation
-- Large file discovery
-- Python and Java performance heuristics
-- CrewAI synthesis through a local Ollama model
 
 ## Requirements
 
-- Python 3.10+
-- Ollama running locally at `http://localhost:11434`
-- A local model such as `ollama/llama3.1`
 
 ## Install
 
@@ -31,8 +22,14 @@ python main.py
 
 Optional search and scan controls:
 
-```bash
-python main.py --search crewai --min-size-mb 50 --root ~/Projects
+
+Interactive helper commands:
+- `check_model [MODEL]`: verify the configured Ollama model (optionally pass a model identifier)
+- `list_models [BASE_URL]`: request available models from the Ollama API (optionally pass a different base URL)
+
+If `check_model` reports the model is not found, either:
+- Run `ollama list` (if you have the Ollama CLI) to see installed models and use that identifier.
+- Pull/install the desired model into your local Ollama (e.g. `ollama pull <model-identifier>`), or set the `OLLAMA_MODEL` environment variable to a model that exists on your server.
 python main.py --no-llm
 ```
 

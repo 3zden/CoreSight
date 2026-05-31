@@ -4,6 +4,7 @@ import argparse
 import json
 from pathlib import Path
 from typing import Any
+import shlex
 
 from agents import create_system_performance_analyst
 from config import SETTINGS, build_llm
@@ -54,7 +55,121 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Skip CrewAI synthesis and print a deterministic local report.",
     )
+    parser.add_argument(
+        "--interactive",
+        action="store_true",
+        help="Start an interactive REPL to issue analysis tasks on demand.",
+    )
     return parser.parse_args()
+
+
+def interactive_loop(root_dir: Path) -> None:
+    """Simple interactive loop to accept user tasks and run safe analysis commands.
+
+    Commands:
+      - system: print system stats
+      - search <query>: search files under the root
+      - large [min_mb]: list large files
+      - read <path>: show a truncated file preview
+      - analyze project [path]: analyze a project root (defaults to discovered roots)
+      - report [--llm]: build and show full structured report (uses --no-llm fallback if CrewAI/Ollama unavailable)
+      - help: show this help
+      - exit: quit
+    """
+    print("Entering interactive mode. Type 'help' for commands, 'exit' to quit.")
+    while True:
+        try:
+            raw = input("laggy> ")
+        except EOFError:
+            print()
+            break
+        if not raw.strip():
+            continue
+        parts = shlex.split(raw)
+        cmd = parts[0].lower()
+        args = parts[1:]
+
+        try:
+            if cmd in ("q", "quit", "exit"):
+                break
+            if cmd == "help":
+                print(interactive_loop.__doc__)
+                continue
+            if cmd == "system":
+                print(json.dumps(get_system_stats(), indent=2))
+                continue
+            if cmd == "search":
+                query = " ".join(args)
+                results = search_files(query, root_dir=root_dir)
+                print(f"Found {len(results)} results")
+                for r in results[:20]:
+                    print(r["path"])
+                continue
+            if cmd == "large":
+                min_mb = int(args[0]) if args else SETTINGS.large_file_threshold_mb
+                entries = list_large_files(min_size_mb=min_mb, root_dir=root_dir)
+                for e in entries[:50]:
+                    print(f"{e['size_mb']} MB\t{e['path']}")
+                continue
+            if cmd == "read":
+                if not args:
+                    print("Usage: read <path>")
+                    continue
+                info = read_file(args[0])
+                if not info.get("ok"):
+                    print(f"Error: {info.get('error')}")
+                else:
+                    print(info.get("content", "")[:2000])
+                continue
+            if cmd == "analyze":
+                sub = args[0] if args else "project"
+                if sub == "project":
+                    target = args[1] if len(args) > 1 else None
+                    roots = discover_project_roots(target or root_dir)
+                    if not roots:
+                        print("No project roots found.")
+                        continue
+                    for r in roots:
+                        print(f"Project: {r}")
+                        summary = analyze_project_structure(r)
+                        print(json.dumps(summary, indent=2))
+                        files = collect_code_files(r, max_files=SETTINGS.max_code_files_per_project)
+                        for f in files:
+                            analysis = analyze_code_file(f)
+                            print(f"- {f}: {analysis.get('issue_count')} findings")
+                else:
+                    print("Unknown analyze target. Try: analyze project [path]")
+                continue
+            if cmd == "report":
+                use_llm = "--llm" in args
+                evidence = gather_evidence(root_dir, "", SETTINGS.large_file_threshold_mb, SETTINGS.max_projects, SETTINGS.max_code_files_per_project)
+                try:
+                    report = run_crewai_report(evidence) if use_llm else build_local_report(evidence)
+                except Exception as exc:
+                    report = f"LLM unavailable: {exc}\n\n" + build_local_report(evidence)
+                print(report)
+                continue
+            if cmd == "check_model":
+                from config import verify_ollama_model
+                model_arg = args[0] if args else None
+                ok, details = verify_ollama_model(model=model_arg)
+                print("Ollama model available:" , ok)
+                print(details)
+                continue
+            if cmd == "list_models":
+                from config import get_ollama_models
+                base_arg = args[0] if args else None
+                ok, details = get_ollama_models(base_url=base_arg)
+                if ok:
+                    print("Available models:")
+                    print(details)
+                else:
+                    print("Could not fetch models:", details)
+                continue
+
+            print(f"Unknown command: {cmd}. Type 'help' for commands.")
+        except Exception as exc:
+            print(f"Command failed: {exc}")
 
 
 def gather_evidence(root_dir: Path, search_query: str, min_size_mb: int, max_projects: int, max_code_files: int) -> dict[str, Any]:
@@ -210,6 +325,8 @@ def run_crewai_report(evidence: dict[str, Any]) -> str:
 def main() -> None:
     args = parse_args()
     root_dir = Path(args.root).expanduser().resolve()
+    if args.interactive:
+        return interactive_loop(root_dir)
     evidence = gather_evidence(
         root_dir=root_dir,
         search_query=args.search,
