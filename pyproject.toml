@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "local-system-performance-assistant"
+version = "0.1.0"
+description = "A local offline system and code performance assistant powered by CrewAI and Ollama."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+  "crewai[litellm]",
+  "psutil>=5.9",
+]
+
+[project.scripts]
+system-performance-assistant = "main:main"
